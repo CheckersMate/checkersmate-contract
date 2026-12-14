@@ -11,6 +11,7 @@ use crate::types::{Config, Match, MatchStatus};
 
 /// The one settlement path for every finish: payout, ratings,
 /// stats, status, events. `winner` is None for a draw.
+#[allow(deprecated)] // events use the spec's topic/data format
 pub(crate) fn settle(
     env: &Env,
     config: &Config,

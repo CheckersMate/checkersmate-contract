@@ -57,6 +57,7 @@ impl CheckersGame {
 
     /// Post a challenge. The creator is light and their stake is
     /// pulled into escrow in this same invocation.
+    #[allow(deprecated)] // events use the spec's topic/data format
     pub fn create_match(
         env: Env,
         creator: Address,
@@ -75,7 +76,7 @@ impl CheckersGame {
 
         token::Client::new(&env, &config.usdc).transfer(
             &creator,
-            &env.current_contract_address(),
+            env.current_contract_address(),
             &stake,
         );
 
@@ -110,6 +111,7 @@ impl CheckersGame {
     }
     /// Accept an open or direct challenge. Pulls the matching stake
     /// and starts the clock for the first mover.
+    #[allow(deprecated)] // events use the spec's topic/data format
     pub fn accept_match(env: Env, acceptor: Address, match_id: u64) -> Result<(), Error> {
         acceptor.require_auth();
         let config = storage::get_config(&env)?;
@@ -134,7 +136,7 @@ impl CheckersGame {
 
         token::Client::new(&env, &config.usdc).transfer(
             &acceptor,
-            &env.current_contract_address(),
+            env.current_contract_address(),
             &game.stake,
         );
 
@@ -151,6 +153,7 @@ impl CheckersGame {
         Ok(())
     }
     /// Cancel an open challenge and refund the creator's stake.
+    #[allow(deprecated)] // events use the spec's topic/data format
     pub fn cancel_match(env: Env, creator: Address, match_id: u64) -> Result<(), Error> {
         creator.require_auth();
         let config = storage::get_config(&env)?;
@@ -175,6 +178,7 @@ impl CheckersGame {
     /// Play a move: a path of squares, one step or a multi-jump
     /// chain, validated against the match variant. A winning move
     /// settles the match immediately.
+    #[allow(deprecated)] // events use the spec's topic/data format
     pub fn make_move(
         env: Env,
         player: Address,
@@ -248,6 +252,7 @@ impl CheckersGame {
         Ok(())
     }
     /// Offer a draw. The offer stays valid for 2 moves.
+    #[allow(deprecated)] // events use the spec's topic/data format
     pub fn offer_draw(env: Env, player: Address, match_id: u64) -> Result<(), Error> {
         player.require_auth();
         storage::get_config(&env)?;
@@ -268,6 +273,7 @@ impl CheckersGame {
 
     /// Accept the opponent's draw offer while it is still valid.
     /// Splits the pot and updates both ratings as a draw.
+    #[allow(deprecated)] // events use the spec's topic/data format
     pub fn accept_draw(env: Env, player: Address, match_id: u64) -> Result<(), Error> {
         player.require_auth();
         let config = storage::get_config(&env)?;

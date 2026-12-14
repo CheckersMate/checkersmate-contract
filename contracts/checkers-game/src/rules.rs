@@ -232,6 +232,8 @@ pub enum MoveError {
 
 pub struct AppliedMove {
     pub board: [u8; 100],
+    /// Pieces captured by the move; asserted in rules tests.
+    #[allow(dead_code)]
     pub captured: u32,
 }
 
