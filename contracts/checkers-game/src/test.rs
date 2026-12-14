@@ -1,3 +1,5 @@
+extern crate std;
+
 use soroban_sdk::testutils::Address as _;
 use soroban_sdk::{token, Address, Env};
 
@@ -568,4 +570,135 @@ fn read_functions() {
     assert_eq!(game.id, id);
     assert_eq!(game.player_light, creator);
     assert_eq!(game.board.len(), 64);
+}
+
+// --- Full match-flow integration tests ---
+
+fn events_debug(setup: &Setup) -> std::string::String {
+    use soroban_sdk::testutils::Events as _;
+    std::format!("{:?}", setup.env.events().all())
+}
+
+#[test]
+fn flow_create_play_draw() {
+    let s = setup();
+    let creator = funded_player(&s);
+    let acceptor = funded_player(&s);
+    let id = s.client.create_match(
+        &creator,
+        &Some(acceptor.clone()),
+        &MIN_STAKE,
+        &3600,
+        &Variant::English,
+    );
+    let mut events = events_debug(&s);
+    s.client.accept_match(&acceptor, &id);
+    events += &events_debug(&s);
+    s.client.make_move(&acceptor, &id, &path(&s, &[17, 26]));
+    events += &events_debug(&s);
+    s.client.make_move(&creator, &id, &path(&s, &[44, 35]));
+    s.client.make_move(&acceptor, &id, &path(&s, &[26, 44])); // capture
+    s.client.offer_draw(&creator, &id);
+    events += &events_debug(&s);
+    s.client.accept_draw(&acceptor, &id);
+    events += &events_debug(&s);
+
+    let game = s.client.get_match(&id);
+    assert_eq!(game.status, MatchStatus::Finished);
+    assert_eq!(game.winner, None);
+    assert_eq!(game.move_count, 3);
+    assert_eq!(contract_balance(&s), 0);
+    // Equal ratings: a draw changes nothing.
+    assert_eq!(s.client.get_rating(&creator), 1000);
+    assert_eq!(s.client.get_rating(&acceptor), 1000);
+    assert_eq!(s.client.get_stats(&creator).draws, 1);
+
+    for expected in [
+        "match_created",
+        "match_accepted",
+        "move_made",
+        "draw_offered",
+        "draw_accepted",
+        "match_finished",
+        "rating_updated",
+    ] {
+        assert!(events.contains(expected), "missing event {expected}");
+    }
+}
+
+#[test]
+fn flow_create_play_timeout() {
+    use soroban_sdk::testutils::Ledger as _;
+    let s = setup();
+    let (id, creator, acceptor) = active_match(&s, Variant::Brazilian);
+    // Brazilian: light moves first, then dark lets the clock run out.
+    s.client.make_move(&creator, &id, &path(&s, &[42, 35]));
+    let deadline = s.client.get_match(&id).move_deadline;
+    s.env.ledger().with_mut(|ledger| {
+        ledger.timestamp = deadline + 1;
+    });
+    s.client.claim_timeout(&creator, &id);
+    let game = s.client.get_match(&id);
+    assert_eq!(game.winner, Some(creator.clone()));
+    assert_eq!(s.client.get_rating(&creator), 1016);
+    assert_eq!(s.client.get_rating(&acceptor), 984);
+    assert_eq!(contract_balance(&s), 0);
+}
+
+#[test]
+fn flow_win_by_block_settles() {
+    let s = setup();
+    let (id, creator, acceptor) = active_match(&s, Variant::English);
+    // Dark men (6,1), (7,0) and (7,2) block each other and the
+    // edge; any light move leaves dark with no legal move.
+    edit_match(&s, id, |game| {
+        let mut board = [0u8; 64];
+        board[49] = 3; // dark man (6,1)
+        board[56] = 3; // dark man (7,0)
+        board[58] = 3; // dark man (7,2)
+        board[7] = 2; // light king (0,7)
+        game.board = soroban_sdk::Bytes::from_slice(&s.env, &board);
+        game.turn = creator.clone();
+    });
+    s.client.make_move(&creator, &id, &path(&s, &[7, 14]));
+    let game = s.client.get_match(&id);
+    assert_eq!(game.status, MatchStatus::Finished);
+    assert_eq!(game.winner, Some(creator));
+    assert_eq!(contract_balance(&s), 0);
+    let _ = acceptor;
+}
+
+#[test]
+fn flow_escrow_isolated_between_matches() {
+    let s = setup();
+    let (id1, creator1, _acceptor1) = active_match(&s, Variant::English);
+    let (id2, _creator2, _acceptor2) = active_match(&s, Variant::Russian);
+    assert_eq!(contract_balance(&s), 4 * MIN_STAKE);
+    s.client.resign(&creator1, &id1);
+    // One pot paid out; the other match's escrow is untouched.
+    assert_eq!(contract_balance(&s), 2 * MIN_STAKE);
+    assert_eq!(s.client.get_match(&id2).status, MatchStatus::Active);
+}
+
+#[test]
+fn flow_cancel_direct_challenge_refunds() {
+    let s = setup();
+    let creator = funded_player(&s);
+    let invited = funded_player(&s);
+    let before = balance(&s, &creator);
+    let id = s.client.create_match(
+        &creator,
+        &Some(invited),
+        &NEW_PLAYER_MAX_STAKE,
+        &604_800,
+        &Variant::Turkish,
+    );
+    s.client.cancel_match(&creator, &id);
+    assert_eq!(balance(&s, &creator), before);
+    assert_eq!(s.client.get_match(&id).status, MatchStatus::Cancelled);
+    // A cancelled match cannot be accepted or played.
+    assert_eq!(
+        s.client.try_accept_match(&funded_player(&s), &id),
+        Err(Ok(Error::MatchNotOpen))
+    );
 }
