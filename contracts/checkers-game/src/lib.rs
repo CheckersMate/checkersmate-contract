@@ -1,6 +1,7 @@
 #![no_std]
 
 mod errors;
+mod rules;
 mod storage;
 #[cfg(test)]
 mod test;
@@ -82,7 +83,11 @@ impl CheckersGame {
             id,
             player_light: creator.clone(),
             player_dark: opponent.clone(),
-            board: initial_board(&env, variant),
+            board: {
+                let mut squares = [0u8; 100];
+                let len = rules::initial_board(variant, &mut squares);
+                Bytes::from_slice(&env, &squares[..len])
+            },
             turn: creator.clone(),
             stake,
             status: MatchStatus::Open,
@@ -187,39 +192,4 @@ fn stake_cap(config: &Config, rating: u32) -> i128 {
         _ => 100,
     };
     config.max_stake * percent / 100
-}
-
-/// Starting position. Light sits on the near rows and moves toward
-/// row 0; dark sits on the far rows. Values: 1 light man, 3 dark man.
-fn initial_board(env: &Env, variant: Variant) -> Bytes {
-    let n: usize = if variant == Variant::International {
-        10
-    } else {
-        8
-    };
-    let mut board = [0u8; 100];
-    if variant == Variant::Turkish {
-        // All 64 squares are used; each side fills its second and
-        // third rows, leaving the back rank empty for crowning.
-        for col in 0..8 {
-            board[8 + col] = 3;
-            board[16 + col] = 3;
-            board[40 + col] = 1;
-            board[48 + col] = 1;
-        }
-    } else {
-        let rows = if n == 10 { 4 } else { 3 };
-        for row in 0..n {
-            for col in 0..n {
-                if (row + col) % 2 == 1 {
-                    if row < rows {
-                        board[row * n + col] = 3;
-                    } else if row >= n - rows {
-                        board[row * n + col] = 1;
-                    }
-                }
-            }
-        }
-    }
-    Bytes::from_slice(env, &board[..n * n])
 }
