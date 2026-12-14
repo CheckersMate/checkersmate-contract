@@ -737,6 +737,27 @@ fn crowned_if_back_rank(r: &Rules, side: Side, piece: u8, pos: usize) -> u8 {
     }
 }
 
+/// True when `side` has any legal move (capture or quiet) on this
+/// board. Used for win-by-block detection.
+pub fn has_legal_move(board: &[u8], variant: Variant, side: Side) -> bool {
+    let r = rules(variant);
+    if board.len() != (r.n * r.n) as usize {
+        return false;
+    }
+    let state = State::new(board);
+    best_capture(&r, &state, side).is_some() || any_quiet_move(&r, &state, side)
+}
+
+pub fn piece_count(board: &[u8], side: Side) -> u32 {
+    board.iter().filter(|piece| side.owns(**piece)).count() as u32
+}
+
+/// `side` has won when the opponent has no pieces left or no legal
+/// move. Checked after every move for the player who just moved.
+pub fn has_won(board: &[u8], variant: Variant, side: Side) -> bool {
+    piece_count(board, side.other()) == 0 || !has_legal_move(board, variant, side.other())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1236,5 +1257,42 @@ mod tests {
             err(&board, Variant::English, Side::Light, &[sq(5, 2), sq(3, 4)]),
             MoveError::Invalid
         );
+    }
+    #[test]
+    fn win_by_capture() {
+        // Dark has no pieces left.
+        let board = board8(&[(4, 3, LIGHT_MAN)]);
+        assert!(has_won(&board, Variant::English, Side::Light));
+        assert!(!has_won(&board, Variant::English, Side::Dark));
+        assert_eq!(piece_count(&board, Side::Dark), 0);
+    }
+
+    #[test]
+    fn win_by_block() {
+        // Dark man on the last rank edge: forward squares are off
+        // the board or occupied by light pieces it cannot jump
+        // because the landing squares are taken.
+        let board = board8(&[
+            (6, 1, DARK_MAN),
+            (7, 0, LIGHT_MAN),
+            (7, 2, LIGHT_MAN),
+            (0, 7, LIGHT_KING),
+        ]);
+        assert!(!has_legal_move(&board, Variant::English, Side::Dark));
+        assert!(has_won(&board, Variant::English, Side::Light));
+        // Light still has moves, so dark has not won.
+        assert!(has_legal_move(&board, Variant::English, Side::Light));
+        assert!(!has_won(&board, Variant::English, Side::Dark));
+    }
+
+    #[test]
+    fn no_win_while_opponent_can_move() {
+        let mut board = [0u8; 100];
+        let len = initial_board(Variant::English, &mut board);
+        assert!(!has_won(&board[..len], Variant::English, Side::Light));
+        assert!(!has_won(&board[..len], Variant::English, Side::Dark));
+        let len = initial_board(Variant::Turkish, &mut board);
+        assert!(!has_won(&board[..len], Variant::Turkish, Side::Light));
+        assert!(!has_won(&board[..len], Variant::Turkish, Side::Dark));
     }
 }
