@@ -101,6 +101,48 @@ impl CheckersGame {
         );
         Ok(id)
     }
+    /// Accept an open or direct challenge. Pulls the matching stake
+    /// and starts the clock for the first mover.
+    pub fn accept_match(env: Env, acceptor: Address, match_id: u64) -> Result<(), Error> {
+        acceptor.require_auth();
+        let config = storage::get_config(&env)?;
+        let mut game = storage::get_match(&env, match_id)?;
+        if game.status != MatchStatus::Open {
+            return Err(Error::MatchNotOpen);
+        }
+        if acceptor == game.player_light {
+            return Err(Error::NotParticipant);
+        }
+        if let Some(invited) = &game.player_dark {
+            if *invited != acceptor {
+                return Err(Error::NotInvitedOpponent);
+            }
+        }
+        let creator_rating = storage::player_or_default(&env, &config, &game.player_light).rating;
+        let acceptor_rating = storage::player_or_default(&env, &config, &acceptor).rating;
+        if creator_rating.abs_diff(acceptor_rating) > 400 {
+            return Err(Error::RatingGapTooLarge);
+        }
+        validate_stake(&config, game.stake, acceptor_rating)?;
+
+        token::Client::new(&env, &config.usdc).transfer(
+            &acceptor,
+            &env.current_contract_address(),
+            &game.stake,
+        );
+
+        game.player_dark = Some(acceptor.clone());
+        game.status = MatchStatus::Active;
+        game.turn = match game.variant {
+            Variant::English | Variant::Pool => acceptor.clone(),
+            _ => game.player_light.clone(),
+        };
+        game.move_deadline = env.ledger().timestamp() + game.seconds_per_move;
+        storage::set_match(&env, &game);
+        env.events()
+            .publish((Symbol::new(&env, "match_accepted"),), (match_id, acceptor));
+        Ok(())
+    }
 }
 
 /// Stake must sit inside the global min/max and inside the bracket

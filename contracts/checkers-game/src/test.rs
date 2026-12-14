@@ -170,3 +170,112 @@ fn create_bad_time_control_fails() {
         Err(Ok(Error::InvalidTimeControl))
     );
 }
+
+pub fn active_match(setup: &Setup, variant: Variant) -> (u64, Address, Address) {
+    let creator = funded_player(setup);
+    let acceptor = funded_player(setup);
+    let id = setup
+        .client
+        .create_match(&creator, &None, &MIN_STAKE, &3600, &variant);
+    setup.client.accept_match(&acceptor, &id);
+    (id, creator, acceptor)
+}
+
+fn set_rating(setup: &Setup, player: &Address, rating: u32) {
+    setup.env.as_contract(&setup.client.address, || {
+        storage::set_player(
+            &setup.env,
+            player,
+            &crate::types::PlayerStats {
+                rating,
+                wins: 0,
+                losses: 0,
+                draws: 0,
+                matches_played: 0,
+            },
+        )
+    });
+}
+
+#[test]
+fn accept_starts_match_and_first_mover_by_variant() {
+    let s = setup();
+    let (id, creator, acceptor) = active_match(&s, Variant::English);
+    let game = read_match(&s, id);
+    assert_eq!(game.status, MatchStatus::Active);
+    assert_eq!(game.player_dark, Some(acceptor.clone()));
+    // English: dark (the acceptor) moves first.
+    assert_eq!(game.turn, acceptor);
+    assert!(game.move_deadline > 0);
+    assert_eq!(contract_balance(&s), 2 * MIN_STAKE);
+
+    let (id2, creator2, _acceptor2) = active_match(&s, Variant::Brazilian);
+    // Brazilian: light (the creator) moves first.
+    assert_eq!(read_match(&s, id2).turn, creator2);
+    let _ = creator;
+}
+
+#[test]
+fn accept_own_challenge_and_double_accept_fail() {
+    let s = setup();
+    let creator = funded_player(&s);
+    let acceptor = funded_player(&s);
+    let id = s
+        .client
+        .create_match(&creator, &None, &MIN_STAKE, &3600, &Variant::English);
+    assert_eq!(
+        s.client.try_accept_match(&creator, &id),
+        Err(Ok(Error::NotParticipant))
+    );
+    s.client.accept_match(&acceptor, &id);
+    let third = funded_player(&s);
+    assert_eq!(
+        s.client.try_accept_match(&third, &id),
+        Err(Ok(Error::MatchNotOpen))
+    );
+}
+
+#[test]
+fn accept_direct_challenge_wrong_player_fails() {
+    let s = setup();
+    let creator = funded_player(&s);
+    let invited = funded_player(&s);
+    let other = funded_player(&s);
+    let id = s.client.create_match(
+        &creator,
+        &Some(invited.clone()),
+        &MIN_STAKE,
+        &3600,
+        &Variant::Russian,
+    );
+    assert_eq!(
+        s.client.try_accept_match(&other, &id),
+        Err(Ok(Error::NotInvitedOpponent))
+    );
+    s.client.accept_match(&invited, &id);
+    assert_eq!(read_match(&s, id).status, MatchStatus::Active);
+}
+
+#[test]
+fn accept_rating_gap_and_bracket_cap_fail() {
+    let s = setup();
+    let creator = funded_player(&s);
+    let acceptor = funded_player(&s);
+    set_rating(&s, &creator, 1600);
+    // Creator at 1600 may stake up to the full 10 USDC.
+    let id = s
+        .client
+        .create_match(&creator, &None, &MAX_STAKE, &3600, &Variant::English);
+    // Acceptor is a new 1000 player: gap 600 > 400.
+    assert_eq!(
+        s.client.try_accept_match(&acceptor, &id),
+        Err(Ok(Error::RatingGapTooLarge))
+    );
+    // Within gap (1400 vs 1600) but stake above the 1400 bracket cap
+    // of 75% of max.
+    set_rating(&s, &acceptor, 1400);
+    assert_eq!(
+        s.client.try_accept_match(&acceptor, &id),
+        Err(Ok(Error::StakeOutOfRange))
+    );
+}
