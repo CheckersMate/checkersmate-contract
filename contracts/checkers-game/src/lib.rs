@@ -247,6 +247,51 @@ impl CheckersGame {
         storage::set_match(&env, &game);
         Ok(())
     }
+    /// Offer a draw. The offer stays valid for 2 moves.
+    pub fn offer_draw(env: Env, player: Address, match_id: u64) -> Result<(), Error> {
+        player.require_auth();
+        storage::get_config(&env)?;
+        let mut game = storage::get_match(&env, match_id)?;
+        if game.status != MatchStatus::Active {
+            return Err(Error::MatchNotActive);
+        }
+        if player != game.player_light && Some(&player) != game.player_dark.as_ref() {
+            return Err(Error::NotParticipant);
+        }
+        game.draw_offered_by = Some(player.clone());
+        game.draw_offered_at_move = game.move_count;
+        storage::set_match(&env, &game);
+        env.events()
+            .publish((Symbol::new(&env, "draw_offered"),), (match_id, player));
+        Ok(())
+    }
+
+    /// Accept the opponent's draw offer while it is still valid.
+    /// Splits the pot and updates both ratings as a draw.
+    pub fn accept_draw(env: Env, player: Address, match_id: u64) -> Result<(), Error> {
+        player.require_auth();
+        let config = storage::get_config(&env)?;
+        let mut game = storage::get_match(&env, match_id)?;
+        if game.status != MatchStatus::Active {
+            return Err(Error::MatchNotActive);
+        }
+        if player != game.player_light && Some(&player) != game.player_dark.as_ref() {
+            return Err(Error::NotParticipant);
+        }
+        match &game.draw_offered_by {
+            None => return Err(Error::DrawNotOffered),
+            Some(offerer) if *offerer == player => return Err(Error::NotDrawOffer),
+            Some(_) => {}
+        }
+        if game.move_count - game.draw_offered_at_move >= 2 {
+            return Err(Error::DrawNotOffered);
+        }
+        env.events()
+            .publish((Symbol::new(&env, "draw_accepted"),), (match_id,));
+        settlement::settle(&env, &config, &mut game, None, Symbol::new(&env, "draw"));
+        storage::set_match(&env, &game);
+        Ok(())
+    }
 }
 
 /// Stake must sit inside the global min/max and inside the bracket

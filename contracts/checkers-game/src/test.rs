@@ -441,3 +441,56 @@ fn settle_draw_splits_pot_and_moves_ratings() {
     assert_eq!(dark_stats.draws, 1);
     assert_eq!(light_stats.matches_played, 1);
 }
+
+#[test]
+fn draw_offer_and_accept_splits_pot() {
+    let s = setup();
+    let (id, creator, acceptor) = active_match(&s, Variant::English);
+    // No offer yet.
+    assert_eq!(
+        s.client.try_accept_draw(&acceptor, &id),
+        Err(Ok(Error::DrawNotOffered))
+    );
+    s.client.offer_draw(&creator, &id);
+    // The offerer cannot accept their own offer.
+    assert_eq!(
+        s.client.try_accept_draw(&creator, &id),
+        Err(Ok(Error::NotDrawOffer))
+    );
+    let creator_before = balance(&s, &creator);
+    let acceptor_before = balance(&s, &acceptor);
+    s.client.accept_draw(&acceptor, &id);
+    assert_eq!(balance(&s, &creator), creator_before + MIN_STAKE);
+    assert_eq!(balance(&s, &acceptor), acceptor_before + MIN_STAKE);
+    assert_eq!(contract_balance(&s), 0);
+    let game = read_match(&s, id);
+    assert_eq!(game.status, MatchStatus::Finished);
+    assert_eq!(game.winner, None);
+}
+
+#[test]
+fn draw_offer_expires_after_two_moves() {
+    let s = setup();
+    let (id, creator, acceptor) = active_match(&s, Variant::English);
+    s.client.offer_draw(&creator, &id);
+    // Two moves pass; the offer is cleared by the second move.
+    s.client.make_move(&acceptor, &id, &path(&s, &[17, 26]));
+    assert_eq!(read_match(&s, id).draw_offered_by, Some(creator.clone()));
+    s.client.make_move(&creator, &id, &path(&s, &[44, 35]));
+    assert_eq!(read_match(&s, id).draw_offered_by, None);
+    assert_eq!(
+        s.client.try_accept_draw(&acceptor, &id),
+        Err(Ok(Error::DrawNotOffered))
+    );
+}
+
+#[test]
+fn draw_offer_by_non_participant_fails() {
+    let s = setup();
+    let (id, _creator, _acceptor) = active_match(&s, Variant::English);
+    let outsider = funded_player(&s);
+    assert_eq!(
+        s.client.try_offer_draw(&outsider, &id),
+        Err(Ok(Error::NotParticipant))
+    );
+}
