@@ -307,3 +307,95 @@ fn cancel_active_match_fails() {
         Err(Ok(Error::MatchNotOpen))
     );
 }
+
+use soroban_sdk::Vec as SVec;
+
+pub fn path(setup: &Setup, squares: &[u32]) -> SVec<u32> {
+    SVec::from_slice(&setup.env, squares)
+}
+
+pub fn edit_match(setup: &Setup, id: u64, edit: impl Fn(&mut crate::types::Match)) {
+    setup.env.as_contract(&setup.client.address, || {
+        let mut game = storage::get_match(&setup.env, id).expect("match");
+        edit(&mut game);
+        storage::set_match(&setup.env, &game);
+    });
+}
+
+#[test]
+fn make_move_wrong_turn_and_invalid_move_fail() {
+    let s = setup();
+    // English: dark (acceptor) moves first.
+    let (id, creator, acceptor) = active_match(&s, Variant::English);
+    assert_eq!(
+        s.client.try_make_move(&creator, &id, &path(&s, &[44, 35])),
+        Err(Ok(Error::NotYourTurn))
+    );
+    // Dark man cannot move backward or two squares quietly.
+    assert_eq!(
+        s.client.try_make_move(&acceptor, &id, &path(&s, &[17, 8])),
+        Err(Ok(Error::InvalidMove))
+    );
+    assert_eq!(
+        s.client.try_make_move(&acceptor, &id, &path(&s, &[17, 35])),
+        Err(Ok(Error::InvalidMove))
+    );
+    // Legal dark move: (2,1) -> (3,2).
+    s.client.make_move(&acceptor, &id, &path(&s, &[17, 26]));
+    let game = read_match(&s, id);
+    assert_eq!(game.turn, creator);
+    assert_eq!(game.move_count, 1);
+}
+
+#[test]
+fn make_move_capture_required() {
+    let s = setup();
+    let (id, creator, acceptor) = active_match(&s, Variant::English);
+    s.client.make_move(&acceptor, &id, &path(&s, &[17, 26])); // dark (2,1)->(3,2)
+    s.client.make_move(&creator, &id, &path(&s, &[44, 35])); // light (5,4)->(4,3)
+                                                             // Dark must capture (3,2)x(4,3)->(5,4); a quiet move is refused.
+    assert_eq!(
+        s.client.try_make_move(&acceptor, &id, &path(&s, &[21, 30])),
+        Err(Ok(Error::CaptureRequired))
+    );
+    s.client.make_move(&acceptor, &id, &path(&s, &[26, 44]));
+    let game = read_match(&s, id);
+    assert_eq!(game.board.get(35), Some(0));
+    assert_eq!(game.board.get(44), Some(3));
+}
+
+#[test]
+fn make_move_multi_jump_and_winning_move_settles() {
+    let s = setup();
+    let (id, creator, acceptor) = active_match(&s, Variant::English);
+    // Position: light man (6,1), dark men (5,2) and (3,4), light to
+    // move. The double jump captures both dark pieces and wins.
+    edit_match(&s, id, |game| {
+        let mut board = [0u8; 64];
+        board[49] = 1;
+        board[42] = 3;
+        board[28] = 3;
+        game.board = soroban_sdk::Bytes::from_slice(&s.env, &board);
+        game.turn = creator.clone();
+    });
+    let creator_before = balance(&s, &creator);
+    s.client.make_move(&creator, &id, &path(&s, &[49, 35, 21]));
+    let game = read_match(&s, id);
+    assert_eq!(game.status, MatchStatus::Finished);
+    assert_eq!(game.winner, Some(creator.clone()));
+    // Winner receives the whole pot; escrow is empty.
+    assert_eq!(balance(&s, &creator), creator_before + 2 * MIN_STAKE);
+    assert_eq!(contract_balance(&s), 0);
+    // Both started at 1000: winner +16, loser -16.
+    let (light_stats, dark_stats) = s.env.as_contract(&s.client.address, || {
+        let config = storage::get_config(&s.env).expect("config");
+        (
+            storage::player_or_default(&s.env, &config, &creator),
+            storage::player_or_default(&s.env, &config, &acceptor),
+        )
+    });
+    assert_eq!(light_stats.rating, 1016);
+    assert_eq!(dark_stats.rating, 984);
+    assert_eq!(light_stats.wins, 1);
+    assert_eq!(dark_stats.losses, 1);
+}
