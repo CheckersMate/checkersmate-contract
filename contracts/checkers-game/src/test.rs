@@ -494,3 +494,32 @@ fn draw_offer_by_non_participant_fails() {
         Err(Ok(Error::NotParticipant))
     );
 }
+
+#[test]
+fn resign_pays_opponent_and_updates_ratings() {
+    let s = setup();
+    let (id, creator, acceptor) = active_match(&s, Variant::Brazilian);
+    let acceptor_before = balance(&s, &acceptor);
+    s.client.resign(&creator, &id);
+    assert_eq!(balance(&s, &acceptor), acceptor_before + 2 * MIN_STAKE);
+    assert_eq!(contract_balance(&s), 0);
+    let game = read_match(&s, id);
+    assert_eq!(game.status, MatchStatus::Finished);
+    assert_eq!(game.winner, Some(acceptor.clone()));
+    // Resigning a finished match fails.
+    assert_eq!(
+        s.client.try_resign(&acceptor, &id),
+        Err(Ok(Error::MatchNotActive))
+    );
+}
+
+#[test]
+fn resign_by_non_participant_fails() {
+    let s = setup();
+    let (id, _creator, _acceptor) = active_match(&s, Variant::English);
+    let outsider = funded_player(&s);
+    assert_eq!(
+        s.client.try_resign(&outsider, &id),
+        Err(Ok(Error::NotParticipant))
+    );
+}

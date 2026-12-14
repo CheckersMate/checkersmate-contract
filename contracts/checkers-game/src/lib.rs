@@ -292,6 +292,35 @@ impl CheckersGame {
         storage::set_match(&env, &game);
         Ok(())
     }
+    /// Resign an active match. The opponent takes the pot.
+    pub fn resign(env: Env, player: Address, match_id: u64) -> Result<(), Error> {
+        player.require_auth();
+        let config = storage::get_config(&env)?;
+        let mut game = storage::get_match(&env, match_id)?;
+        if game.status != MatchStatus::Active {
+            return Err(Error::MatchNotActive);
+        }
+        let dark = match &game.player_dark {
+            Some(dark) => dark.clone(),
+            None => return Err(Error::MatchNotActive),
+        };
+        let winner = if player == game.player_light {
+            dark
+        } else if player == dark {
+            game.player_light.clone()
+        } else {
+            return Err(Error::NotParticipant);
+        };
+        settlement::settle(
+            &env,
+            &config,
+            &mut game,
+            Some(winner),
+            Symbol::new(&env, "resign"),
+        );
+        storage::set_match(&env, &game);
+        Ok(())
+    }
 }
 
 /// Stake must sit inside the global min/max and inside the bracket
