@@ -321,6 +321,37 @@ impl CheckersGame {
         storage::set_match(&env, &game);
         Ok(())
     }
+    /// Claim a timeout win. Anyone may call once the player to move
+    /// has let the deadline pass; that player forfeits.
+    pub fn claim_timeout(env: Env, caller: Address, match_id: u64) -> Result<(), Error> {
+        caller.require_auth();
+        let config = storage::get_config(&env)?;
+        let mut game = storage::get_match(&env, match_id)?;
+        if game.status != MatchStatus::Active {
+            return Err(Error::MatchNotActive);
+        }
+        if env.ledger().timestamp() <= game.move_deadline {
+            return Err(Error::DeadlineNotPassed);
+        }
+        let dark = match &game.player_dark {
+            Some(dark) => dark.clone(),
+            None => return Err(Error::MatchNotActive),
+        };
+        let winner = if game.turn == game.player_light {
+            dark
+        } else {
+            game.player_light.clone()
+        };
+        settlement::settle(
+            &env,
+            &config,
+            &mut game,
+            Some(winner),
+            Symbol::new(&env, "timeout"),
+        );
+        storage::set_match(&env, &game);
+        Ok(())
+    }
 }
 
 /// Stake must sit inside the global min/max and inside the bracket

@@ -523,3 +523,29 @@ fn resign_by_non_participant_fails() {
         Err(Ok(Error::NotParticipant))
     );
 }
+
+#[test]
+fn claim_timeout_before_deadline_fails_after_pays() {
+    use soroban_sdk::testutils::Ledger as _;
+    let s = setup();
+    // English: dark to move, 3600 seconds per move.
+    let (id, creator, acceptor) = active_match(&s, Variant::English);
+    assert_eq!(
+        s.client.try_claim_timeout(&creator, &id),
+        Err(Ok(Error::DeadlineNotPassed))
+    );
+    let deadline = read_match(&s, id).move_deadline;
+    s.env.ledger().with_mut(|ledger| {
+        ledger.timestamp = deadline + 1;
+    });
+    // Anyone may claim; dark (to move) forfeits to light.
+    let outsider = funded_player(&s);
+    let creator_before = balance(&s, &creator);
+    s.client.claim_timeout(&outsider, &id);
+    assert_eq!(balance(&s, &creator), creator_before + 2 * MIN_STAKE);
+    assert_eq!(contract_balance(&s), 0);
+    let game = read_match(&s, id);
+    assert_eq!(game.status, MatchStatus::Finished);
+    assert_eq!(game.winner, Some(creator));
+    let _ = acceptor;
+}
