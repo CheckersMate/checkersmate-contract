@@ -3,3 +3,4 @@
 *.wasm
 .env
 .env.local
+test_snapshots/

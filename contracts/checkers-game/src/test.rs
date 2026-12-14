@@ -71,3 +71,102 @@ fn initialize_bad_stake_range_fails() {
         Err(Ok(Error::StakeOutOfRange))
     );
 }
+
+use crate::storage;
+use crate::types::{MatchStatus, Variant};
+
+pub fn read_match(setup: &Setup, id: u64) -> crate::types::Match {
+    setup
+        .env
+        .as_contract(&setup.client.address, || storage::get_match(&setup.env, id))
+        .expect("match exists")
+}
+
+pub fn funded_player(setup: &Setup) -> Address {
+    let player = Address::generate(&setup.env);
+    mint(setup, &player, 1_000_000_000);
+    player
+}
+
+/// A new player is rated 1000, so their bracket cap is 25% of the
+/// 10 USDC max: 2.5 USDC.
+pub const NEW_PLAYER_MAX_STAKE: i128 = 25_000_000;
+
+#[test]
+fn create_open_and_direct_challenge() {
+    let s = setup();
+    let creator = funded_player(&s);
+    let opponent = funded_player(&s);
+    let open_id = s.client.create_match(
+        &creator,
+        &None,
+        &NEW_PLAYER_MAX_STAKE,
+        &3600,
+        &Variant::English,
+    );
+    assert_eq!(open_id, 1);
+    let game = read_match(&s, open_id);
+    assert_eq!(game.status, MatchStatus::Open);
+    assert_eq!(game.player_light, creator);
+    assert_eq!(game.player_dark, None);
+    assert_eq!(game.board.len(), 64);
+    assert_eq!(balance(&s, &creator), 1_000_000_000 - NEW_PLAYER_MAX_STAKE);
+    assert_eq!(contract_balance(&s), NEW_PLAYER_MAX_STAKE);
+
+    let direct_id = s.client.create_match(
+        &creator,
+        &Some(opponent.clone()),
+        &MIN_STAKE,
+        &60,
+        &Variant::International,
+    );
+    assert_eq!(direct_id, 2);
+    let game = read_match(&s, direct_id);
+    assert_eq!(game.player_dark, Some(opponent));
+    assert_eq!(game.board.len(), 100);
+}
+
+#[test]
+fn create_stake_out_of_range_fails() {
+    let s = setup();
+    let creator = funded_player(&s);
+    // Below global min.
+    assert_eq!(
+        s.client
+            .try_create_match(&creator, &None, &(MIN_STAKE - 1), &3600, &Variant::English),
+        Err(Ok(Error::StakeOutOfRange))
+    );
+    // Above the new-player bracket cap but inside global max.
+    assert_eq!(
+        s.client.try_create_match(
+            &creator,
+            &None,
+            &(NEW_PLAYER_MAX_STAKE + 1),
+            &3600,
+            &Variant::English
+        ),
+        Err(Ok(Error::StakeOutOfRange))
+    );
+    // Above global max.
+    assert_eq!(
+        s.client
+            .try_create_match(&creator, &None, &(MAX_STAKE + 1), &3600, &Variant::English),
+        Err(Ok(Error::StakeOutOfRange))
+    );
+}
+
+#[test]
+fn create_bad_time_control_fails() {
+    let s = setup();
+    let creator = funded_player(&s);
+    assert_eq!(
+        s.client
+            .try_create_match(&creator, &None, &MIN_STAKE, &59, &Variant::English),
+        Err(Ok(Error::InvalidTimeControl))
+    );
+    assert_eq!(
+        s.client
+            .try_create_match(&creator, &None, &MIN_STAKE, &604_801, &Variant::English),
+        Err(Ok(Error::InvalidTimeControl))
+    );
+}

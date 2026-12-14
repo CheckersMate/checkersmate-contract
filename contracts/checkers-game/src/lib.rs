@@ -6,12 +6,14 @@ mod storage;
 mod test;
 mod types;
 
-use soroban_sdk::{contract, contractimpl, Address, Env};
+use soroban_sdk::{contract, contractimpl, token, Address, Bytes, Env, Symbol};
 
 use crate::errors::Error;
-use crate::types::Config;
+use crate::types::{Config, Match, MatchStatus, Variant};
 
 const DEFAULT_RATING: u32 = 1000;
+const MIN_SECONDS_PER_MOVE: u64 = 60;
+const MAX_SECONDS_PER_MOVE: u64 = 604_800;
 
 #[contract]
 pub struct CheckersGame;
@@ -49,4 +51,111 @@ impl CheckersGame {
         storage::set_next_match_id(&env, 1);
         Ok(())
     }
+
+    /// Post a challenge. The creator is light and their stake is
+    /// pulled into escrow in this same invocation.
+    pub fn create_match(
+        env: Env,
+        creator: Address,
+        opponent: Option<Address>,
+        stake: i128,
+        seconds_per_move: u64,
+        variant: Variant,
+    ) -> Result<u64, Error> {
+        creator.require_auth();
+        let config = storage::get_config(&env)?;
+        if !(MIN_SECONDS_PER_MOVE..=MAX_SECONDS_PER_MOVE).contains(&seconds_per_move) {
+            return Err(Error::InvalidTimeControl);
+        }
+        let creator_rating = storage::player_or_default(&env, &config, &creator).rating;
+        validate_stake(&config, stake, creator_rating)?;
+
+        token::Client::new(&env, &config.usdc).transfer(
+            &creator,
+            &env.current_contract_address(),
+            &stake,
+        );
+
+        let id = storage::get_next_match_id(&env);
+        storage::set_next_match_id(&env, id + 1);
+        let game = Match {
+            id,
+            player_light: creator.clone(),
+            player_dark: opponent.clone(),
+            board: initial_board(&env, variant),
+            turn: creator.clone(),
+            stake,
+            status: MatchStatus::Open,
+            winner: None,
+            seconds_per_move,
+            move_deadline: 0,
+            move_count: 0,
+            draw_offered_by: None,
+            draw_offered_at_move: 0,
+            variant,
+        };
+        storage::set_match(&env, &game);
+        env.events().publish(
+            (Symbol::new(&env, "match_created"),),
+            (id, creator, opponent, stake, seconds_per_move),
+        );
+        Ok(id)
+    }
+}
+
+/// Stake must sit inside the global min/max and inside the bracket
+/// cap for the given rating.
+fn validate_stake(config: &Config, stake: i128, rating: u32) -> Result<(), Error> {
+    if stake < config.min_stake || stake > config.max_stake || stake > stake_cap(config, rating) {
+        return Err(Error::StakeOutOfRange);
+    }
+    Ok(())
+}
+
+/// Maximum stake for a rating bracket, as a fraction of `max_stake`:
+/// 1000–1199 → 25%, 1200–1399 → 50%, 1400–1599 → 75%, 1600+ → 100%.
+/// Ratings below 1000 use the lowest bracket.
+fn stake_cap(config: &Config, rating: u32) -> i128 {
+    let percent: i128 = match rating {
+        0..=1199 => 25,
+        1200..=1399 => 50,
+        1400..=1599 => 75,
+        _ => 100,
+    };
+    config.max_stake * percent / 100
+}
+
+/// Starting position. Light sits on the near rows and moves toward
+/// row 0; dark sits on the far rows. Values: 1 light man, 3 dark man.
+fn initial_board(env: &Env, variant: Variant) -> Bytes {
+    let n: usize = if variant == Variant::International {
+        10
+    } else {
+        8
+    };
+    let mut board = [0u8; 100];
+    if variant == Variant::Turkish {
+        // All 64 squares are used; each side fills its second and
+        // third rows, leaving the back rank empty for crowning.
+        for col in 0..8 {
+            board[8 + col] = 3;
+            board[16 + col] = 3;
+            board[40 + col] = 1;
+            board[48 + col] = 1;
+        }
+    } else {
+        let rows = if n == 10 { 4 } else { 3 };
+        for row in 0..n {
+            for col in 0..n {
+                if (row + col) % 2 == 1 {
+                    if row < rows {
+                        board[row * n + col] = 3;
+                    } else if row >= n - rows {
+                        board[row * n + col] = 1;
+                    }
+                }
+            }
+        }
+    }
+    Bytes::from_slice(env, &board[..n * n])
 }
