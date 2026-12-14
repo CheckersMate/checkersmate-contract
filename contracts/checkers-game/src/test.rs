@@ -399,3 +399,45 @@ fn make_move_multi_jump_and_winning_move_settles() {
     assert_eq!(light_stats.wins, 1);
     assert_eq!(dark_stats.losses, 1);
 }
+
+#[test]
+fn settle_draw_splits_pot_and_moves_ratings() {
+    let s = setup();
+    let (id, creator, acceptor) = active_match(&s, Variant::English);
+    // Give the creator a 1400 rating so a draw moves both ratings.
+    set_rating(&s, &creator, 1400);
+    let creator_before = balance(&s, &creator);
+    let acceptor_before = balance(&s, &acceptor);
+    s.env.as_contract(&s.client.address, || {
+        let config = storage::get_config(&s.env).expect("config");
+        let mut game = storage::get_match(&s.env, id).expect("match");
+        crate::settlement::settle(
+            &s.env,
+            &config,
+            &mut game,
+            None,
+            soroban_sdk::Symbol::new(&s.env, "draw"),
+        );
+        storage::set_match(&s.env, &game);
+    });
+    // Each player gets their stake back; escrow is empty.
+    assert_eq!(balance(&s, &creator), creator_before + MIN_STAKE);
+    assert_eq!(balance(&s, &acceptor), acceptor_before + MIN_STAKE);
+    assert_eq!(contract_balance(&s), 0);
+    let game = read_match(&s, id);
+    assert_eq!(game.status, MatchStatus::Finished);
+    assert_eq!(game.winner, None);
+    // 1400 vs 1000 draw: favourite -13, underdog +13.
+    let (light_stats, dark_stats) = s.env.as_contract(&s.client.address, || {
+        let config = storage::get_config(&s.env).expect("config");
+        (
+            storage::player_or_default(&s.env, &config, &creator),
+            storage::player_or_default(&s.env, &config, &acceptor),
+        )
+    });
+    assert_eq!(light_stats.rating, 1387);
+    assert_eq!(dark_stats.rating, 1013);
+    assert_eq!(light_stats.draws, 1);
+    assert_eq!(dark_stats.draws, 1);
+    assert_eq!(light_stats.matches_played, 1);
+}
