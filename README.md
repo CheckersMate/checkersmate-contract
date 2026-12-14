@@ -40,24 +40,74 @@ GitHub Issues in this repo.
 
 ## Functions
 
-`initialize`, `create_match`, `accept_match`, `cancel_match`,
-`make_move`, `offer_draw`, `accept_draw`, `resign`, `claim_timeout`,
-`get_match`, `get_rating`, `get_stats`. Full signatures and events are
-in the contract spec (`checkersmate-docs`).
+State-changing functions take the acting player's address first and
+require that player's authorization:
+
+- `initialize(admin, usdc, min_stake, max_stake, k_factor)` — one-time
+  setup; the admin must authorize.
+- `create_match(creator, opponent, stake, seconds_per_move, variant)`
+  — post an open challenge (`opponent` null) or a direct challenge;
+  returns the match id. The creator is light.
+- `accept_match(acceptor, match_id)` — accept a challenge and start
+  the clock. Direct challenges accept only the named opponent; the
+  rating gap must be 400 or less and the stake must fit both
+  players' bracket caps.
+- `cancel_match(creator, match_id)` — cancel an open challenge and
+  refund the stake.
+- `make_move(player, match_id, path)` — play a path of squares (one
+  step or a multi-jump chain), validated against the match variant.
+  Captures are mandatory; a winning move settles immediately.
+- `offer_draw(player, match_id)` / `accept_draw(player, match_id)` —
+  a draw offer stays valid for 2 moves.
+- `resign(player, match_id)` — the opponent takes the pot.
+- `claim_timeout(caller, match_id)` — anyone may claim once the
+  player to move has let the deadline pass.
+- `get_match(match_id)`, `get_rating(player)`, `get_stats(player)` —
+  read-only. A player with no record has the default rating, 1000.
+
+Events: `match_created`, `match_accepted`, `match_cancelled`,
+`move_made`, `match_finished`, `rating_updated`, `draw_offered`,
+`draw_accepted`.
+
+## Variants
+
+English, International (10x10), Brazilian, Russian, Pool, Italian
+(strict capture priority), Spanish, and Turkish (orthogonal
+movement on all 64 squares). Captures are mandatory in every
+variant; majority-capture and crowning rules follow each variant.
+Dark moves first in English and Pool, light in the other six.
 
 ## Quick start
 
 ```sh
-stellar contract build
 cargo test
+stellar contract build
 ```
 
-Toolchain: Rust 1.100.1, `wasm32v1-none` target, Stellar CLI 30.0.1,
-soroban-sdk 29.0.1. Testnet USDC:
-`CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`.
+Toolchain: Rust 1.100.1 (pinned in `rust-toolchain.toml`),
+`wasm32v1-none` target, Stellar CLI 30.0.1, soroban-sdk 29.0.1.
+The compiled contract must stay under the 64 KB Soroban limit;
+CI checks the size on every run.
 
-Deploy (testnet) and `initialize` once — see `scripts/deploy-testnet.sh`
-when it lands with the build. Mainnet only after testnet is proven.
+## Deploy
+
+Not deployed yet. Testnet first:
+
+```sh
+STELLAR_IDENTITY=<identity> ADMIN=<admin address> ./scripts/deploy-testnet.sh
+```
+
+This builds, deploys, and calls `initialize` once with the testnet
+USDC contract
+(`CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`),
+1 USDC minimum stake, 10 USDC maximum, K-factor 32, and prints the
+contract ID. The admin must sign the `initialize` call, so `ADMIN`
+should be the identity's own address.
+
+Mainnet (`scripts/deploy-mainnet.sh`) only after the testnet
+deployment is verified end to end. It needs `STELLAR_MAINNET_RPC_URL`
+set to a provider RPC, since there is no public SDF mainnet Soroban
+RPC.
 
 ## Contributing
 
