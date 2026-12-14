@@ -143,6 +143,28 @@ impl CheckersGame {
             .publish((Symbol::new(&env, "match_accepted"),), (match_id, acceptor));
         Ok(())
     }
+    /// Cancel an open challenge and refund the creator's stake.
+    pub fn cancel_match(env: Env, creator: Address, match_id: u64) -> Result<(), Error> {
+        creator.require_auth();
+        let config = storage::get_config(&env)?;
+        let mut game = storage::get_match(&env, match_id)?;
+        if game.status != MatchStatus::Open {
+            return Err(Error::MatchNotOpen);
+        }
+        if creator != game.player_light {
+            return Err(Error::NotParticipant);
+        }
+        token::Client::new(&env, &config.usdc).transfer(
+            &env.current_contract_address(),
+            &creator,
+            &game.stake,
+        );
+        game.status = MatchStatus::Cancelled;
+        storage::set_match(&env, &game);
+        env.events()
+            .publish((Symbol::new(&env, "match_cancelled"),), (match_id,));
+        Ok(())
+    }
 }
 
 /// Stake must sit inside the global min/max and inside the bracket

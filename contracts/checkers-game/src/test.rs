@@ -279,3 +279,31 @@ fn accept_rating_gap_and_bracket_cap_fail() {
         Err(Ok(Error::StakeOutOfRange))
     );
 }
+
+#[test]
+fn cancel_refunds_exactly_the_stake() {
+    let s = setup();
+    let creator = funded_player(&s);
+    let before = balance(&s, &creator);
+    let id = s.client.create_match(
+        &creator,
+        &None,
+        &NEW_PLAYER_MAX_STAKE,
+        &3600,
+        &Variant::Pool,
+    );
+    s.client.cancel_match(&creator, &id);
+    assert_eq!(balance(&s, &creator), before);
+    assert_eq!(contract_balance(&s), 0);
+    assert_eq!(read_match(&s, id).status, MatchStatus::Cancelled);
+}
+
+#[test]
+fn cancel_active_match_fails() {
+    let s = setup();
+    let (id, creator, _acceptor) = active_match(&s, Variant::English);
+    assert_eq!(
+        s.client.try_cancel_match(&creator, &id),
+        Err(Ok(Error::MatchNotOpen))
+    );
+}
