@@ -549,3 +549,23 @@ fn claim_timeout_before_deadline_fails_after_pays() {
     assert_eq!(game.winner, Some(creator));
     let _ = acceptor;
 }
+
+#[test]
+fn read_functions() {
+    let s = setup();
+    assert_eq!(s.client.try_get_match(&999), Err(Ok(Error::MatchNotFound)));
+    let newcomer = Address::generate(&s.env);
+    assert_eq!(s.client.get_rating(&newcomer), 1000);
+    let stats = s.client.get_stats(&newcomer);
+    assert_eq!(stats.rating, 1000);
+    assert_eq!(stats.wins, 0);
+    assert_eq!(stats.losses, 0);
+    assert_eq!(stats.draws, 0);
+    assert_eq!(stats.matches_played, 0);
+
+    let (id, creator, _acceptor) = active_match(&s, Variant::Turkish);
+    let game = s.client.get_match(&id);
+    assert_eq!(game.id, id);
+    assert_eq!(game.player_light, creator);
+    assert_eq!(game.board.len(), 64);
+}

@@ -12,7 +12,7 @@ mod types;
 use soroban_sdk::{contract, contractimpl, token, Address, Bytes, Env, Symbol, Vec};
 
 use crate::errors::Error;
-use crate::types::{Config, Match, MatchStatus, Variant};
+use crate::types::{Config, Match, MatchStatus, PlayerStats, Variant};
 
 const DEFAULT_RATING: u32 = 1000;
 const MIN_SECONDS_PER_MOVE: u64 = 60;
@@ -351,6 +351,24 @@ impl CheckersGame {
         );
         storage::set_match(&env, &game);
         Ok(())
+    }
+    /// Read a match by id.
+    pub fn get_match(env: Env, match_id: u64) -> Result<Match, Error> {
+        storage::get_config(&env)?;
+        storage::get_match(&env, match_id)
+    }
+
+    /// A player's rating, or the default 1000 with no record.
+    pub fn get_rating(env: Env, player: Address) -> Result<u32, Error> {
+        let config = storage::get_config(&env)?;
+        Ok(storage::player_or_default(&env, &config, &player).rating)
+    }
+
+    /// A player's record; zero counts and the default rating with
+    /// no record.
+    pub fn get_stats(env: Env, player: Address) -> Result<PlayerStats, Error> {
+        let config = storage::get_config(&env)?;
+        Ok(storage::player_or_default(&env, &config, &player))
     }
 }
 
