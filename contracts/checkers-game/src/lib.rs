@@ -1,6 +1,7 @@
 #![no_std]
 
 mod errors;
+mod ratings;
 mod rules;
 mod storage;
 #[cfg(test)]
@@ -250,50 +251,13 @@ impl CheckersGame {
 /// Stake must sit inside the global min/max and inside the bracket
 /// cap for the given rating.
 fn validate_stake(config: &Config, stake: i128, rating: u32) -> Result<(), Error> {
-    if stake < config.min_stake || stake > config.max_stake || stake > stake_cap(config, rating) {
+    if stake < config.min_stake
+        || stake > config.max_stake
+        || stake > ratings::stake_cap(config, rating)
+    {
         return Err(Error::StakeOutOfRange);
     }
     Ok(())
-}
-
-/// Maximum stake for a rating bracket, as a fraction of `max_stake`:
-/// 1000–1199 → 25%, 1200–1399 → 50%, 1400–1599 → 75%, 1600+ → 100%.
-/// Ratings below 1000 use the lowest bracket.
-fn stake_cap(config: &Config, rating: u32) -> i128 {
-    let percent: i128 = match rating {
-        0..=1199 => 25,
-        1200..=1399 => 50,
-        1400..=1599 => 75,
-        _ => 100,
-    };
-    config.max_stake * percent / 100
-}
-
-/// Expected score in basis points for the higher-rated player.
-fn expected_bp(gap: u32) -> i32 {
-    match gap {
-        0..=99 => 5000,
-        100..=199 => 6400,
-        200..=299 => 7600,
-        300..=399 => 8500,
-        _ => 9100,
-    }
-}
-
-fn updated_rating(rating: u32, opponent: u32, actual_bp: i32, k_factor: u32) -> u32 {
-    let gap = rating.abs_diff(opponent);
-    let expected = if rating >= opponent {
-        expected_bp(gap)
-    } else {
-        10_000 - expected_bp(gap)
-    };
-    let delta = k_factor as i32 * (actual_bp - expected) / 10_000;
-    let updated = rating as i32 + delta;
-    if updated < 100 {
-        100
-    } else {
-        updated as u32
-    }
 }
 
 /// The one settlement path for every finish: payout, ratings,
@@ -328,8 +292,9 @@ fn settle(env: &Env, config: &Config, game: &mut Match, winner: Option<Address>,
     let mut dark_stats = storage::player_or_default(env, config, &dark);
     let light_old = light_stats.rating;
     let dark_old = dark_stats.rating;
-    light_stats.rating = updated_rating(light_old, dark_old, light_actual, config.k_factor);
-    dark_stats.rating = updated_rating(dark_old, light_old, dark_actual, config.k_factor);
+    light_stats.rating =
+        ratings::updated_rating(light_old, dark_old, light_actual, config.k_factor);
+    dark_stats.rating = ratings::updated_rating(dark_old, light_old, dark_actual, config.k_factor);
     light_stats.matches_played += 1;
     dark_stats.matches_played += 1;
     match &winner {
