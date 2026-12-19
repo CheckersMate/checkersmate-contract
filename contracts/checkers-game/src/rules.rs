@@ -761,6 +761,9 @@ pub fn has_won(board: &[u8], variant: Variant, side: Side) -> bool {
 }
 
 #[cfg(test)]
+mod property_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
